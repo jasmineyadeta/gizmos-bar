@@ -1,6 +1,12 @@
 name: Launch check
 # Read-only look at the live bar. This repo (and its logs) is public, so print counts, never guest names.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      send_test:
+        description: Send a real test alert to every signed-up phone
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -42,6 +48,15 @@ jobs:
           echo "== order times"; q "select created_at, status from public.orders order by created_at desc limit 10"
           echo "== alert sign-up times"; q "select created_at, split_part(endpoint, '/', 3) as service from public.push_subscriptions order by 1"
           echo "== what the ordering function may touch"; q "select t, has_table_privilege('service_role', 'public.' || t, 'select') as can_read, has_table_privilege('service_role', 'public.' || t, 'delete') as can_delete from unnest(array['admin_key','push_subscriptions']) t"
+          if [ "${{ inputs.send_test }}" = "true" ]; then
+            echo "== real test alert (throwaway admin code, removed after)"
+            key=$(openssl rand -hex 24); echo "::add-mask::$key"
+            trap 'q "delete from public.admin_key where id = 98" > /dev/null' EXIT
+            q "insert into public.admin_key (id, key_hash) values (98, '$(printf %s "$key" | sha256sum | cut -d' ' -f1)') on conflict (id) do update set key_hash = excluded.key_hash" > /dev/null
+            q "select count(*) as phones_before from public.push_subscriptions"
+            curl -s -w ' [%{http_code}]\n' -X POST "https://$ref.supabase.co/functions/v1/bar" -H "apikey: $anon" -H "x-bar-key: $key" -H "Content-Type: application/json" -d '{"action":"test"}'
+            q "select count(*) as phones_after from public.push_subscriptions"
+          fi
           echo "== end-to-end checks (rolled back)"
           jq -n --arg q "$(cat tests/e2e.sql)" '{query: $q}' > /tmp/q.json
           curl -s -w ' [%{http_code}]\n' -X POST "$API/projects/$ref/database/query" -H "$auth" -H "Content-Type: application/json" --data @/tmp/q.json
