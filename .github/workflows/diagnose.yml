@@ -41,6 +41,7 @@ jobs:
           logs "select timestamp, event_message from function_edge_logs order by timestamp desc limit 30"
           echo "== order times"; q "select created_at, status from public.orders order by created_at desc limit 10"
           echo "== alert sign-up times"; q "select created_at, split_part(endpoint, '/', 3) as service from public.push_subscriptions order by 1"
+          echo "== what the ordering function may touch"; q "select t, has_table_privilege('service_role', 'public.' || t, 'select') as can_read, has_table_privilege('service_role', 'public.' || t, 'delete') as can_delete from unnest(array['admin_key','push_subscriptions']) t"
           echo "== end-to-end checks (rolled back)"
           jq -n --arg q "$(cat tests/e2e.sql)" '{query: $q}' > /tmp/q.json
           curl -s -w ' [%{http_code}]\n' -X POST "$API/projects/$ref/database/query" -H "$auth" -H "Content-Type: application/json" --data @/tmp/q.json
