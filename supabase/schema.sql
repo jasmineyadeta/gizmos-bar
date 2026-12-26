@@ -803,3 +803,13 @@ language sql stable security definer set search_path = public as $$
   from public.settings where id = 1
 $$;
 grant execute on function public.bar_clock() to anon, authenticated;
+
+-- Alerts (2026-12-26): the edge function checks the admin code and reads the phones to alert.
+-- Without these grants every order and test alert was silently dropped.
+grant select on public.admin_key to service_role;
+grant select, delete on public.push_subscriptions to service_role;
+
+-- A second family link (Jas, 2026-12-26). Each row is one working link, so the first keeps working.
+alter table public.admin_key drop constraint if exists admin_key_id_check;
+insert into public.admin_key (id, key_hash) values (2, '7f067330d62c50ac72e6883c5632b687f2fd458b6dec4f8fa6973b0a9713b612')
+  on conflict (id) do update set key_hash = excluded.key_hash;

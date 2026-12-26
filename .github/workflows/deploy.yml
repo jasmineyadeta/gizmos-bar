@@ -160,6 +160,24 @@ jobs:
           done
           echo "::error::Ordering is broken: the function couldn't run place_order"; exit 1
 
+      - name: Admin link works through the function (throwaway code, removed after)
+        run: |
+          q() { jq -n --arg q "$1" '{query: $q}' | curl -sf -X POST "$API/projects/$REF/database/query" \
+                -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" --data @- > /dev/null; }
+          key=$(openssl rand -hex 24); echo "::add-mask::$key"
+          hash=$(printf %s "$key" | sha256sum | cut -d' ' -f1)
+          trap 'q "delete from public.admin_key where id = 99"' EXIT
+          q "insert into public.admin_key (id, key_hash) values (99, '$hash') on conflict (id) do update set key_hash = excluded.key_hash"
+          anon=$(sed -n 's/.*anonKey: "\([^"]*\)".*/\1/p' site/config.js)
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/k.json -w '%{http_code}' -X POST "https://$REF.supabase.co/functions/v1/bar" \
+              -H "apikey: $anon" -H "x-bar-key: $key" -H "Content-Type: application/json" -d '{"action":"lookup","code":"1"}')
+            echo "admin action with a valid code -> $code $(cat /tmp/k.json)"
+            [ "$code" = "200" ] && exit 0
+            sleep 5
+          done
+          echo "::error::The function doesn't accept a valid admin link, so test alerts would fail"; exit 1
+
       - name: Barcode lookup (needs the admin link; free databases reachable)
         run: |
           anon=$(sed -n 's/.*anonKey: "\([^"]*\)".*/\1/p' site/config.js)
