@@ -15,6 +15,8 @@ for (const dev of ["iPhone 13", "iPad Mini", "iPad Mini landscape"]) {
   await p.waitForTimeout(3500);
   const status = (await p.textContent("#status"))?.trim();
   ok(`${dev}: bar status shows (${status})`, status === "Open" || status === "Closed");
+  const dbOpen = await p.evaluate(async () => (await (await import("./common.js")).sb.rpc("bar_is_open")).data);
+  ok(`${dev}: page and database agree on open/closed (${dbOpen ? "Open" : "Closed"})`, (status === "Open") === dbOpen);
   const tiles = await p.locator(".tile").count();
   ok(`${dev}: menu shows ${tiles} drinks`, tiles >= 10);
   ok(`${dev}: spirit circles`, (await p.locator("[data-spirit]").count()) >= 5);

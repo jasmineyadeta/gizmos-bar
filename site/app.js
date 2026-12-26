@@ -1,4 +1,4 @@
-import { sb, configured, callFn, isOpen, hoursText, toast, esc, showLoader, hideLoader, gizmoSvg, sleep } from "./common.js";
+import { sb, configured, callFn, isOpen, syncClock, hoursText, toast, esc, showLoader, hideLoader, gizmoSvg, sleep } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
 let settings = null;
@@ -21,6 +21,7 @@ async function load(first) {
     sb.from("settings").select("*").eq("id", 1).single(),
     sb.from("menu_items").select("*").order("sort").order("name"),
     sb.from("ingredients").select("key, name, in_stock, top_shelf"),
+    syncClock(sb),
   ]);
   if (first) await sleep(Math.max(0, 2200 - (Date.now() - started)));
   hideLoader();
