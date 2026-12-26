@@ -207,6 +207,14 @@ reset role;
 do $$ begin
   if not exists (select 1 from public.app_config where key = 'vapid_public') then raise exception 'FAIL: push keys missing'; end if;
 end $$;
+-- The edge function runs as service_role; it must reach both tables or alerts vanish silently.
+set local role service_role;
+do $$ begin
+  perform key_hash from public.admin_key;
+  perform endpoint, subscription from public.push_subscriptions;
+  delete from public.push_subscriptions where endpoint = 'not-a-phone';
+end $$;
+reset role;
 
 select 'ALL CHECKS PASSED' as result,
        (select count(*) from public.push_subscriptions) as phones_with_alerts;

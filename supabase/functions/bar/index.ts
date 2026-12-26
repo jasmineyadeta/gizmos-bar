@@ -27,7 +27,8 @@ webpush.setVapidDetails(
 );
 
 async function pushAll(payload: Record<string, unknown>) {
-  const { data: subs } = await admin.from("push_subscriptions").select("endpoint, subscription");
+  const { data: subs, error } = await admin.from("push_subscriptions").select("endpoint, subscription");
+  if (error) console.error("push failed: could not read phones", error.message);
   let sent = 0;
   await Promise.all((subs ?? []).map(async (s) => {
     try {
@@ -56,8 +57,9 @@ async function isAdmin(req: Request) {
   if (!key) return false;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  const { data: row } = await admin.from("admin_key").select("key_hash").eq("id", 1).maybeSingle();
-  return row?.key_hash === hash;
+  const { data: rows, error } = await admin.from("admin_key").select("key_hash");
+  if (error) console.error("could not read admin links", error.message);
+  return (rows ?? []).some((r) => r.key_hash === hash);
 }
 
 // Free barcode databases: Open Food Facts first (covers lots of drinks), then UPCitemdb's free tier.
