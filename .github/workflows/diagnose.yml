@@ -33,6 +33,14 @@ jobs:
           echo "== ordering function, unknown drink (expect 409)"
           curl -s -w ' [%{http_code}]\n' -X POST "https://$ref.supabase.co/functions/v1/bar" -H "apikey: $anon" -H "Content-Type: application/json" \
             -d '{"action":"order","name":"Diagnose","item_id":"00000000-0000-0000-0000-000000000000"}'
+          echo "== alert send failures, last 3 hours (none listed = none logged)"
+          end=$(date -u +%Y-%m-%dT%H:%M:%SZ); start=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
+          logs() { curl -s -G "$API/projects/$ref/analytics/endpoints/logs.all" --data-urlencode "sql=$1" --data-urlencode "iso_timestamp_start=$start" --data-urlencode "iso_timestamp_end=$end" -H "$auth" | jq -c '.error // empty, .result[]?' | cut -c1-300; }
+          logs "select timestamp, event_message from function_logs where event_message like '%push failed%' order by timestamp desc limit 20"
+          echo "== calls to the ordering function"
+          logs "select timestamp, event_message from function_edge_logs order by timestamp desc limit 30"
+          echo "== order times"; q "select created_at, status from public.orders order by created_at desc limit 10"
+          echo "== alert sign-up times"; q "select created_at, split_part(endpoint, '/', 3) as service from public.push_subscriptions order by 1"
           echo "== end-to-end checks (rolled back)"
           jq -n --arg q "$(cat tests/e2e.sql)" '{query: $q}' > /tmp/q.json
           curl -s -w ' [%{http_code}]\n' -X POST "$API/projects/$ref/database/query" -H "$auth" -H "Content-Type: application/json" --data @/tmp/q.json
