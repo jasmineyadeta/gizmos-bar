@@ -1,31 +1,55 @@
-name: Diagnose orders
+name: Launch check
+# Read-only look at the live bar. This repo (and its logs) is public, so print counts, never guest names.
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  diagnose:
+  backend:
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       API: https://api.supabase.com/v1
     steps:
-      - name: Diagnose
+      - uses: actions/checkout@v4
+      - name: Check the database and ordering function
         run: |
-          ref=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects" | jq -r '([.[] | select(.name | ascii_downcase | test("gizmo"))] + .)[0].id')
+          auth="Authorization: Bearer $SUPABASE_ACCESS_TOKEN"
+          ref=$(curl -sf -H "$auth" "$API/projects" | jq -r '([.[] | select(.name | ascii_downcase | test("gizmo"))] + .)[0].id')
+          echo "project status: $(curl -sf -H "$auth" "$API/projects/$ref" | jq -r .status)"
           q() { jq -n --arg q "$1" '{query: $q}' | curl -s -X POST "$API/projects/$ref/database/query" \
-                -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" --data @-; echo; }
-          echo "== settings"; q "select mode, timezone, public.bar_is_open() as open_now from public.settings"
-          echo "== recent orders"; q "select created_at, guest_name, item_name, status from public.orders order by created_at desc limit 5"
-          echo "== place_order grants"; q "select grantee, privilege_type from information_schema.routine_privileges where routine_name = 'place_order'"
-          echo "== out of stock"; q "select key from public.ingredients where not in_stock"
-          anon=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects/$ref/api-keys" | jq -r '([.[] | select(.name == "anon")] + [.[] | select(.type == "publishable")])[0].api_key')
-          echo "== function with unknown drink (expect BAR_CLOSED or NO_SUCH_DRINK text)"
+                -H "$auth" -H "Content-Type: application/json" --data @-; echo; }
+          echo "== settings"; q "select mode, timezone, now() at time zone timezone as local_time, public.bar_is_open() as open_now, show_board, schedule, updated_at from public.settings"
+          echo "== phones with alerts on"; q "select split_part(endpoint, '/', 3) as service, count(*), max(created_at) as newest from public.push_subscriptions group by 1"
+          echo "== owner accounts"; q "select (select count(*) from public.owners) as owners, (select count(*) from auth.users) as users"
+          echo "== menu"; q "select count(*) as drinks, count(*) filter (where available) as switched_on, count(*) filter (where available and coalesce(stock, 1) > 0 and not exists (select 1 from public.ingredients i where i.key = any(m.needs) and not i.in_stock)) as orderable from public.menu_items m"
+          echo "== stock"; q "select count(*) as ingredients, count(*) filter (where not in_stock) as out, count(*) filter (where low) as low, count(*) filter (where top_shelf is not null) as top_shelf from public.ingredients"
+          echo "== leftovers"; q "select (select count(*) from public.orders) as orders, (select count(*) from public.orders where status = 'new') as unfinished, (select max(created_at) from public.orders) as last_order, (select count(*) from public.tallies) as board_drinks, (select count(distinct name_key) from public.tallies) as board_names, (select count(*) from public.requests) as ideas"
+          echo "== tables without row security"; q "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"
+          anon=$(curl -sf -H "$auth" "$API/projects/$ref/api-keys" | jq -r '([.[] | select(.name == "anon")] + [.[] | select(.type == "publishable")])[0].api_key')
+          echo "== as a guest, with the public key"
+          for t in orders push_subscriptions owners admin_key tallies requests barcodes; do
+            echo "$t: $(curl -s "https://$ref.supabase.co/rest/v1/$t?select=*&limit=1" -H "apikey: $anon" -H "Prefer: count=exact" -o /tmp/r -w '%{http_code}') rows=$(jq 'if type=="array" then length else .code end' /tmp/r)"
+          done
+          echo "== ordering function, unknown drink (expect 409)"
           curl -s -w ' [%{http_code}]\n' -X POST "https://$ref.supabase.co/functions/v1/bar" -H "apikey: $anon" -H "Content-Type: application/json" \
             -d '{"action":"order","name":"Diagnose","item_id":"00000000-0000-0000-0000-000000000000"}'
-          echo "== function logs"
-          end=$(date -u +%Y-%m-%dT%H:%M:%SZ); start=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
-          for t in function_logs function_edge_logs; do
-            curl -s -G "$API/projects/$ref/analytics/endpoints/logs.all" --data-urlencode "sql=select timestamp, event_message from $t order by timestamp desc limit 25" \
-              --data-urlencode "iso_timestamp_start=$start" --data-urlencode "iso_timestamp_end=$end" \
-              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq -c '.error // empty, (.result[]? | [.timestamp, .event_message])' | head -30
-          done
+          echo "== end-to-end checks (rolled back)"
+          jq -n --arg q "$(cat tests/e2e.sql)" '{query: $q}' > /tmp/q.json
+          curl -s -w ' [%{http_code}]\n' -X POST "$API/projects/$ref/database/query" -H "$auth" -H "Content-Type: application/json" --data @/tmp/q.json
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open the live site in a browser (look only, no orders)
+        run: |
+          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          curl -s "$site/sw.js" | head -1
+          curl -s -o /dev/null -w 'qr.png %{http_code}\n' "${site}qr.png"
+          npm i --no-save playwright@1.49.1 >/dev/null 2>&1
+          npx playwright install --with-deps chromium >/dev/null 2>&1
+          SITE="$site" node tests/live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-screenshots
+          path: shots/
