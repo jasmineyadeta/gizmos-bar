@@ -47,9 +47,7 @@ jobs:
           curl -s -o /dev/null -w 'qr.png %{http_code}\n' "${site}qr.png"
           npm i --no-save playwright@1.49.1 >/dev/null 2>&1
           npx playwright install --with-deps chromium >/dev/null 2>&1
-          SITE="$site" node tests/open_probe.mjs & 
           SITE="$site" node tests/live.mjs
-          wait
       - uses: actions/upload-artifact@v4
         if: always()
         with:

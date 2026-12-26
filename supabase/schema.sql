@@ -65,22 +65,10 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.owners where user_id = auth.uid());
 $$;
 
-create or replace function public.owner_exists() returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.owners);
-$$;
-
--- The first signed-in account to call this becomes the bar owner.
-create or replace function public.claim_owner() returns boolean
-language plpgsql security definer set search_path = public as $$
-begin
-  if auth.uid() is null then return false; end if;
-  lock table public.owners in exclusive mode;
-  if not exists (select 1 from public.owners) then
-    insert into public.owners (user_id) values (auth.uid());
-  end if;
-  return public.is_owner();
-end $$;
+-- Early versions let the first account to sign up claim the bar. The family admin link replaced that,
+-- and leaving it in would let any stranger become an owner.
+drop function if exists public.claim_owner();
+drop function if exists public.owner_exists();
 
 create or replace function public.bar_is_open() returns boolean
 language plpgsql stable security definer set search_path = public as $$
@@ -198,8 +186,7 @@ grant select on public.settings, public.app_config, public.menu_items to anon, a
 grant update on public.settings to authenticated;
 grant select, insert, update, delete on public.menu_items, public.orders, public.push_subscriptions to authenticated;
 grant select on public.owners to authenticated;
-grant execute on function public.owner_exists(), public.order_status(uuid), public.bar_is_open(), public.is_owner() to anon, authenticated;
-grant execute on function public.claim_owner() to authenticated;
+grant execute on function public.order_status(uuid), public.bar_is_open(), public.is_owner() to anon, authenticated;
 
 -- Family admin link -------------------------------------------------------
 -- Anyone opening admin.html?k=<key> can manage the bar. Only the SHA-256 of the
@@ -805,3 +792,14 @@ alter table public.barcodes enable row level security;
 drop policy if exists "barcodes owner" on public.barcodes;
 create policy "barcodes owner" on public.barcodes for all using (public.is_owner()) with check (public.is_owner());
 grant select, insert, update, delete on public.barcodes to anon, authenticated;
+
+-- The bar's clock (2026-12-26), so pages don't depend on each phone's own time zone rules.
+create or replace function public.bar_clock() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'timezone', timezone,
+    'offset_minutes', round(extract(epoch from (now() at time zone timezone) - (now() at time zone 'UTC')) / 60),
+    'now_ms', round(extract(epoch from now()) * 1000))
+  from public.settings where id = 1
+$$;
+grant execute on function public.bar_clock() to anon, authenticated;

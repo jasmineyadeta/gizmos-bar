@@ -40,6 +40,12 @@ do $$ begin
   if (select count(*) from public.settings) <> 1 then raise exception 'FAIL: guests cannot read settings'; end if;
 end $$;
 
+-- No sign-up door, and the shared clock works ---------------------------------------------
+do $$ begin
+  if to_regprocedure('public.claim_owner()') is not null then raise exception 'FAIL: strangers could claim the bar'; end if;
+  if (public.bar_clock() ->> 'now_ms')::numeric is null or (public.bar_clock() ->> 'offset_minutes')::int is null then raise exception 'FAIL: bar clock is empty'; end if;
+end $$;
+
 -- Hours / open-closed -------------------------------------------------------------------
 do $$ begin
   update public.settings set mode = 'closed' where id = 1;

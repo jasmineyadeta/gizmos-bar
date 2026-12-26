@@ -1,9 +1,10 @@
 name: Keep bar awake
 
-# Free Supabase projects pause after a week with no traffic. This pings it every 3 days.
+# Free Supabase projects pause without "a few user requests to the database each day". One ping every
+# 3 days wasn't enough (it paused on 2026-12-22), so make several requests every 4 hours.
 on:
   schedule:
-    - cron: "17 15 */3 * *"
+    - cron: "17 */4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -12,21 +13,31 @@ permissions:
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Ping database
+      - name: Use the database, waking it first if it's paused
         run: |
           API=https://api.supabase.com/v1
-          ref=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects" | jq -r '([.[] | select(.name | ascii_downcase | test("gizmo"))] + .)[0].id')
-          status=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects/$ref" | jq -r .status)
-          echo "status: $status"
-          if [ "$status" = "INACTIVE" ]; then
-            curl -sf -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects/$ref/restore"
-            echo "Project was paused; asked Supabase to wake it."
-          fi
-          key=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "$API/projects/$ref/api-keys" | jq -r '([.[] | select(.name == "anon")] + [.[] | select(.type == "publishable")])[0].api_key')
-          curl -sf "https://$ref.supabase.co/rest/v1/settings?select=id" -H "apikey: $key"
+          auth="Authorization: Bearer $SUPABASE_ACCESS_TOKEN"
+          ref=$(curl -sf -H "$auth" "$API/projects" | jq -r '([.[] | select(.name | ascii_downcase | test("gizmo"))] + .)[0].id')
+          asked=""
+          for i in $(seq 1 60); do
+            status=$(curl -sf -H "$auth" "$API/projects/$ref" | jq -r .status || true)
+            echo "status: $status"
+            [ "$status" = "ACTIVE_HEALTHY" ] && break
+            if [ "$status" = "INACTIVE" ] && [ -z "$asked" ]; then
+              curl -sf -X POST -H "$auth" "$API/projects/$ref/restore" && asked=1
+              echo "::warning::The bar's database was paused; asked Supabase to wake it."
+            fi
+            sleep 10
+          done
+          key=$(curl -sf -H "$auth" "$API/projects/$ref/api-keys" | jq -r '([.[] | select(.name == "anon")] + [.[] | select(.type == "publishable")])[0].api_key')
+          # The same reads a guest's phone makes. Retries cover the minute after waking up.
+          for path in "settings?select=id" "menu_items?select=id" "ingredients?select=key"; do
+            curl -sf --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null -w "$path %{http_code}\n" "https://$ref.supabase.co/rest/v1/$path" -H "apikey: $key"
+          done
       - name: Stop GitHub from disabling this schedule after 60 quiet days
         run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/keepalive.yml/enable"

@@ -61,7 +61,7 @@ jobs:
         run: |
           site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
           echo "SITE=$site" >> "$GITHUB_ENV"
-          jq -n --arg s "$site" '{site_url: $s, uri_allow_list: ($s + "**"), mailer_autoconfirm: true, external_email_enabled: true, disable_signup: false}' > /tmp/auth.json
+          jq -n --arg s "$site" '{site_url: $s, uri_allow_list: ($s + "**"), mailer_autoconfirm: true, external_email_enabled: true, disable_signup: true}' > /tmp/auth.json
           curl -sf -X PATCH "$API/projects/$REF/config/auth" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
             --data @/tmp/auth.json > /dev/null

@@ -25,7 +25,28 @@ export async function callFn(body, token, extra = {}) {
 
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+// The bar's clock comes from the database, not the phone: older phones have out-of-date time zone
+// rules (BC stopped changing its clocks in 2026) and would show the bar open or closed an hour off.
+let barClock = null; // { tz, offsetMs, skewMs }
+export async function syncClock(client) {
+  const asked = Date.now();
+  const { data } = await client.rpc("bar_clock");
+  if (!data?.timezone) return; // keep the last known clock, or fall back to the phone's
+  const at = (asked + Date.now()) / 2;
+  barClock = { tz: data.timezone, offsetMs: data.offset_minutes * 60000, skewMs: data.now_ms - at };
+}
+// Formats a moment in the bar's time zone.
+export function barTime(t, opts) {
+  const d = new Date(t);
+  if (!barClock) return d.toLocaleString([], opts);
+  return new Date(d.getTime() + barClock.offsetMs).toLocaleString([], { ...opts, timeZone: "UTC" });
+}
+
 function localNow(tz) {
+  if (barClock?.tz === tz) {
+    const d = new Date(Date.now() + barClock.skewMs + barClock.offsetMs);
+    return { dow: d.getUTCDay(), hm: d.toISOString().slice(11, 16) };
+  }
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(new Date());

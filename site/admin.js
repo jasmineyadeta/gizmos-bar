@@ -1,4 +1,4 @@
-import { makeClient, configured, callFn, isOpen, DAYS, toast, esc, showLoader, hideLoader, gizmoSvg } from "./common.js";
+import { makeClient, configured, callFn, isOpen, syncClock, barTime, DAYS, toast, esc, showLoader, hideLoader, gizmoSvg } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
 let settings = null;
@@ -86,14 +86,13 @@ async function loadOrders() {
   const fresh = data.filter((o) => o.status === "new");
   $("badge").textContent = fresh.length;
   $("badge").classList.toggle("hidden", !fresh.length);
-  const tz = settings?.timezone;
-  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...(tz ? { timeZone: tz } : {}) });
+  const clock = (t) => barTime(t, { hour: "numeric", minute: "2-digit" });
   const ago = (t) => {
     const m = Math.round((Date.now() - new Date(t)) / 60000);
     if (m < 1) return "just now";
     if (m < 60) return `${m} min ago`;
     const h = Math.floor(m / 60);
-    return h < 24 ? `${h} hr ${m % 60 ? `${m % 60} min ` : ""}ago` : new Date(t).toLocaleDateString([], { month: "short", day: "numeric", ...(tz ? { timeZone: tz } : {}) });
+    return h < 24 ? `${h} hr ${m % 60 ? `${m % 60} min ` : ""}ago` : barTime(t, { month: "short", day: "numeric" });
   };
   const open = new Set([...document.querySelectorAll("#orders details[open]")].map((d) => d.dataset.order));
   const howTo = (o) => {
@@ -608,7 +607,7 @@ $("addForm").onsubmit = async (e) => {
 
 // ---------- Hours ----------
 async function loadSettings() {
-  const { data } = await sb.from("settings").select("*").eq("id", 1).single();
+  const [{ data }] = await Promise.all([sb.from("settings").select("*").eq("id", 1).single(), syncClock(sb)]);
   settings = data;
   renderHours();
 }
@@ -772,6 +771,7 @@ $("saveHours").onclick = async () => {
   const { error } = await sb.from("settings").update(patch).eq("id", 1);
   if (error) return toast("Couldn't save.");
   Object.assign(settings, patch);
+  await syncClock(sb);
   renderHours();
   toast("Hours saved");
 };
